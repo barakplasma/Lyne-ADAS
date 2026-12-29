@@ -25,7 +25,7 @@ jobs:
       - run: bash lab/models.sh
         env:
           WITH_INT8: ${{ inputs.int8 && '1' || '0' }}
-      - run: bash gradlew :lab:assembleDebug ${{ inputs.int8 && '-PwithInt8' || '' }}
+      - run: bash gradlew :lab:testDebugUnitTest :lab:assembleDebug ${{ inputs.int8 && '-PwithInt8' || '' }}
       - uses: actions/upload-artifact@v4
         with:
           name: lyne-detector-lab

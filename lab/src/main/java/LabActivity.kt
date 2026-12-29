@@ -1,6 +1,9 @@
 package com.lyne.adas.lab
 
 import android.Manifest
+import android.app.AlertDialog
+import io.sentry.Sentry
+import io.sentry.SpanStatus
 import android.graphics.*
 import android.os.Bundle
 import android.util.Log
@@ -26,6 +29,7 @@ class LabActivity : ComponentActivity() {
     @Volatile private var selected = Model.G5_320
 
     // All fields below are confined to the analyzer thread.
+    private val telemetry = DetectorTelemetry()
     private var current: Model? = null
     private var detector: Detector<List<Detection>>? = null
     private var fallback = ""
@@ -64,11 +68,53 @@ class LabActivity : ComponentActivity() {
                 insets
             }
             addView(TextView(context).apply { text = "LYNE   /   DETECTOR LAB     •     No safety warnings" })
-            addView(picker)
+            addView(LinearLayout(context).apply {
+                addView(picker, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(Button(context).apply {
+                    updateReportingLabel()
+                    setOnClickListener { configureReporting(this) }
+                })
+            })
             addView(status)
             addView(preview, LinearLayout.LayoutParams(-1, 0, 1f))
         })
         permission.launch(Manifest.permission.CAMERA)
+    }
+
+    private fun Button.updateReportingLabel() {
+        text = if (Sentry.isEnabled()) "Rustrak on" else "Rustrak off"
+    }
+
+    private fun configureReporting(button: Button) {
+        val app = application as LabApplication
+        val field = EditText(this).apply {
+            hint = "https://publicKey@host/project"
+            setSingleLine()
+            setText(app.dsn)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Rustrak diagnostics")
+            .setMessage("Send errors, device details and sampled detector timings to this project. No camera images. Use only a public HTTPS DSN.")
+            .setView(field)
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Turn off") { _, _ ->
+                app.configure("")
+                button.updateReportingLabel()
+            }
+            .setPositiveButton("Enable & test", null)
+            .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val value = field.text.toString().trim()
+            if (value.isEmpty() || !app.configure(value)) {
+                field.error = "Check the HTTPS project DSN"
+            } else {
+                val id = Sentry.captureMessage("Lyne Detector Lab connection test")
+                Toast.makeText(this, "Test queued · $id", Toast.LENGTH_LONG).show()
+                dialog.dismiss()
+            }
+            button.updateReportingLabel()
+        }
     }
 
     private fun startCamera() {
@@ -88,6 +134,8 @@ class LabActivity : ComponentActivity() {
         val requested = selected
         if (current != requested) {
             current = requested
+            telemetry.reset()
+            Sentry.setTag("requested_model", requested.name)
             detector?.close()
             detector = null
             fallback = ""
@@ -100,14 +148,27 @@ class LabActivity : ComponentActivity() {
         val matrix = Matrix().apply { postRotate(proxy.imageInfo.rotationDegrees.toFloat()) }
         val rotated = Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, true)
         val bitmap = if (rotated.isMutable) rotated else rotated.copy(Bitmap.Config.ARGB_8888, true)
+        val model = if (fallback.isEmpty()) requested else
+            if (requested.size == 320) Model.CPU_320 else Model.CPU_384
         try {
-            val model = if (fallback.isEmpty()) requested else
-                if (requested.size == 320) Model.CPU_320 else Model.CPU_384
+            if (detector == null) {
+                Sentry.setTag("model", model.name)
+                Sentry.setTag("backend", "initializing")
+                Sentry.setTag("fallback", (model != requested).toString())
+            }
             val engine = detector ?: (if (model == Model.INT8) YoloTiming(this)
                 else RfDetector(this, model)).also { detector = it }
+            val trace = if (count >= 32) telemetry.begin(requested, model, engine.backend, System.nanoTime()) else null
             val before = System.nanoTime()
-            val hits = engine.detect(CameraFrame(bitmap, proxy.imageInfo.timestamp))
+            val hits = try {
+                engine.detect(CameraFrame(bitmap, proxy.imageInfo.timestamp))
+            } catch (error: Throwable) {
+                trace?.finish(SpanStatus.INTERNAL_ERROR)
+                throw error
+            }
             val after = System.nanoTime()
+            if (count == 0) Sentry.setTag("backend", engine.backend.name)
+            if (trace != null) telemetry.finish(trace, count - 2, before, after, start, elapsed)
             val canvas = Canvas(bitmap)
             for ((cls, score, box) in hits) {
                 val x = box.left * bitmap.width
@@ -134,6 +195,11 @@ class LabActivity : ComponentActivity() {
             }
         } catch (error: Throwable) {
             if (error !is Exception && error !is LinkageError) throw error
+            Sentry.captureException(error) { scope ->
+                scope.setTag("stage", if (detector == null) "initialization" else "inference")
+                scope.setTag("will_fallback", model.g5.toString())
+            }
+            telemetry.reset()
             Log.e(TAG, "$requested ${fallback}failed", error)
             detector?.close()
             detector = null

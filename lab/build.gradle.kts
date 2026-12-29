@@ -16,8 +16,8 @@ android {
         applicationId = "com.lyne.adas.lab"
         minSdk = 33
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         ndk { abiFilters += "arm64-v8a" }
     }
     sourceSets["main"].java.srcDir(layout.buildDirectory.dir("generated/contract"))
@@ -36,6 +36,8 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
+    implementation("io.sentry:sentry-android-ndk:8.69.1")
+    testImplementation(libs.junit)
     implementation("androidx.activity:activity:${libs.versions.activityCompose.get()}")
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)

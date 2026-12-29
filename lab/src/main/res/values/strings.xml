@@ -1,0 +1,4 @@
+<resources>
+    <!-- Public client ingestion key, never a Rustrak admin token. -->
+    <string name="rustrak_dsn" translatable="false">https://4c4be7e44a9f46cba01a24c7ec479ada@rustrak.526462738.xyz/11</string>
+</resources>

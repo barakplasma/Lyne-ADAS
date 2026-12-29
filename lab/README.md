@@ -45,3 +45,29 @@ Set `WITH_INT8=1` for both shell scripts and pass `-PwithInt8` to Gradle,
 or select the workflow input. It requests four-thread XNNPACK and includes
 input conversion and split output transfer, excluding decoding and NMS.
 The XNNPACK setting does not establish full operator coverage.
+
+## Rustrak diagnostics
+
+Lab 1.1 enables Sentry Android with native error reporting for Rustrak
+project 11. The public DSN in `src/main/res/values/strings.xml` allows
+event submission. It grants no administrative access. Treat incoming
+events as untrusted. This configuration applies only to the lab APK.
+
+Tap **Rustrak on** to inspect the endpoint, send a connection test with
+**Enable & test**, or **Turn off** reporting. The preference persists.
+Check project 11 for “Lyne Detector Lab connection test” in environment
+`detector-lab`. A queued test ID does not confirm server acceptance.
+The server must accept SDK POST requests to `/api/11/envelope/` without
+a browser challenge. Retain project key validation and rate limits.
+
+Diagnostics include crash and ANR details, device and OS context, handled
+detector errors, the requested and active model, backend and fallback state.
+Default PII, screenshots and view hierarchy attachments are disabled.
+The lab sends no camera images, detections or session replays. The server
+can see the request IP. Native crash detail depends on server support.
+
+The `detector.detect` transaction samples a real call at measured frame 30,
+then at most once per 30 seconds per continuous run. Measurements include
+`detect_ms`, cumulative `mean_detect_ms`, `camera_fps` and `frames`.
+Switching models or falling back resets sampling. FPS includes camera pacing
+and any background time, just like the on-screen counter.
