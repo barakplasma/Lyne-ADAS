@@ -34,6 +34,9 @@ class LabActivity : ComponentActivity() {
     private var detector: Detector<List<Detection>>? = null
     private var fallback = ""
     private var count = 0
+    private val window = FrameWindow()
+    private var previous = 0L
+    private var recent = ""
     private var start = 0L
     private var elapsed = 0L
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -134,23 +137,22 @@ class LabActivity : ComponentActivity() {
         val requested = selected
         if (current != requested) {
             current = requested
-            telemetry.reset()
+            resetTiming()
             Sentry.setTag("requested_model", requested.name)
             detector?.close()
             detector = null
             fallback = ""
-            count = 0
-            elapsed = 0
             runOnUiThread { status.text = "Loading ${requested.title}…"; preview.setImageDrawable(null) }
         }
         if (count < 0) return
-        val src = proxy.toBitmap()
-        val matrix = Matrix().apply { postRotate(proxy.imageInfo.rotationDegrees.toFloat()) }
-        val rotated = Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, true)
-        val bitmap = if (rotated.isMutable) rotated else rotated.copy(Bitmap.Config.ARGB_8888, true)
         val model = if (fallback.isEmpty()) requested else
             if (requested.size == 320) Model.CPU_320 else Model.CPU_384
+        var stage = "conversion"
         try {
+            val conversionStart = System.nanoTime()
+            val bitmap = uprightBitmap(proxy)
+            val conversionNs = System.nanoTime() - conversionStart
+            stage = "initialization"
             if (detector == null) {
                 Sentry.setTag("model", model.name)
                 Sentry.setTag("backend", "initializing")
@@ -158,7 +160,9 @@ class LabActivity : ComponentActivity() {
             }
             val engine = detector ?: (if (model == Model.INT8) YoloTiming(this)
                 else RfDetector(this, model)).also { detector = it }
+            stage = "telemetry"
             val trace = if (count >= 32) telemetry.begin(requested, model, engine.backend, System.nanoTime()) else null
+            stage = "inference"
             val before = System.nanoTime()
             val hits = try {
                 engine.detect(CameraFrame(bitmap, proxy.imageInfo.timestamp))
@@ -167,8 +171,20 @@ class LabActivity : ComponentActivity() {
                 throw error
             }
             val after = System.nanoTime()
+            stage = "telemetry"
             if (count == 0) Sentry.setTag("backend", engine.backend.name)
-            if (trace != null) telemetry.finish(trace, count - 2, before, after, start, elapsed)
+            if (count >= 3) {
+                window.add(after - previous, after - before, conversionNs)
+                if (trace != null || (count - 2) % 30 == 0) {
+                    val summary = window.snapshot()
+                    if (trace != null) telemetry.finish(trace, count - 2, before, after, start, elapsed, summary)
+                    recent = String.format(Locale.US,
+                        "\nLast 30 · %.1f FPS · median %.1f · p95 %.1f ms · conversion %.1f ms",
+                        summary.fps, summary.medianMs, summary.p95Ms, summary.conversionMs)
+                }
+            }
+            previous = after
+            stage = "overlay"
             val canvas = Canvas(bitmap)
             for ((cls, score, box) in hits) {
                 val x = box.left * bitmap.width
@@ -185,8 +201,10 @@ class LabActivity : ComponentActivity() {
             val n = count - 3
             val metrics = if (n <= 0) "Warm-up $count/3" else String.format(Locale.US,
                 "%.1f ms mean · %.1f FPS · n=%d", elapsed / 1e6 / n, n * 1e9 / (after - start), n)
-            if (n > 0 && n % 30 == 0) Log.i(TAG, "model=$model ${engine.backend} $metrics")
-            val label = "$fallback${engine.name} · ${engine.backend}\n$metrics"
+            if (n > 0 && n % 30 == 0) {
+                Log.i(TAG, "model=$model ${engine.backend} ${recent.trim()} · $metrics")
+            }
+            val label = "$fallback${engine.name} · ${engine.backend}\n$metrics$recent"
             runOnUiThread {
                 if (requested == selected && !isDestroyed) {
                     status.text = label
@@ -195,21 +213,52 @@ class LabActivity : ComponentActivity() {
             }
         } catch (error: Throwable) {
             if (error !is Exception && error !is LinkageError) throw error
+            val canFallback = model.g5 && (stage == "initialization" || stage == "inference")
             Sentry.captureException(error) { scope ->
-                scope.setTag("stage", if (detector == null) "initialization" else "inference")
-                scope.setTag("will_fallback", model.g5.toString())
+                scope.setTag("model", model.name)
+                scope.setTag("backend", detector?.backend?.name ?: "initializing")
+                scope.setTag("fallback", (model != requested).toString())
+                scope.setTag("stage", stage)
+                scope.setTag("will_fallback", canFallback.toString())
             }
-            telemetry.reset()
+            resetTiming()
             Log.e(TAG, "$requested ${fallback}failed", error)
             detector?.close()
             detector = null
-            elapsed = 0
-            if (requested.g5 && fallback.isEmpty()) {
+            if (canFallback) {
                 fallback = "G5 failed · CPU fallback\n"
-                count = 0
             } else count = -1
             runOnUiThread { status.text = "Failed $requested · ${error.message}" }
         }
+    }
+
+    private fun uprightBitmap(proxy: ImageProxy): Bitmap {
+        val src = proxy.toBitmap()
+        val degrees = proxy.imageInfo.rotationDegrees
+        if (degrees == 0 && src.isMutable) return src
+        val swap = degrees == 90 || degrees == 270
+        val result = Bitmap.createBitmap(if (swap) src.height else src.width,
+            if (swap) src.width else src.height, Bitmap.Config.ARGB_8888)
+        Canvas(result).apply {
+            translate(result.width / 2f, result.height / 2f)
+            rotate(degrees.toFloat())
+            drawBitmap(src, -src.width / 2f, -src.height / 2f, null)
+        }
+        return result
+    }
+
+    private fun resetTiming() {
+        telemetry.reset()
+        window.clear()
+        recent = ""
+        count = 0
+        elapsed = 0
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Queue behind any in-flight frame. Keep the active backend and terminal errors.
+        worker.execute { if (count >= 0) resetTiming() }
     }
 
     override fun onDestroy() {

@@ -21,13 +21,18 @@ class DetectorTelemetry {
             }
         }
 
-    fun finish(trace: ITransaction, frames: Int, before: Long, after: Long, start: Long, elapsed: Long) {
+    fun finish(trace: ITransaction, frames: Int, before: Long, after: Long, start: Long, elapsed: Long,
+               window: FrameWindow.Summary) {
         trace.apply {
             setMeasurement("detect_ms", (after - before) / 1e6, MeasurementUnit.Duration.MILLISECOND)
             setMeasurement("mean_detect_ms", (elapsed + after - before) / 1e6 / frames,
                 MeasurementUnit.Duration.MILLISECOND)
             if (frames >= 30) setMeasurement("camera_fps", frames * 1e9 / (after - start))
             setMeasurement("frames", frames)
+            setMeasurement("rolling_fps", window.fps)
+            setMeasurement("median_detect_ms", window.medianMs, MeasurementUnit.Duration.MILLISECOND)
+            setMeasurement("p95_detect_ms", window.p95Ms, MeasurementUnit.Duration.MILLISECOND)
+            setMeasurement("mean_conversion_ms", window.conversionMs, MeasurementUnit.Duration.MILLISECOND)
             finish()
         }
     }

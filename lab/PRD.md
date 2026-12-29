@@ -69,7 +69,22 @@ User-provided screenshots show successful G5 invocations at both sizes. These ar
 | 320 | Portrait | 1,230 | 33.6 ms | 9.4 |
 | 384 | Landscape | 36 | 63.2 ms | 13.3 |
 
-The 384 sample is preliminary. Investigate the low-FPS 320 run with rolling measurements and foreground-only timing before attributing it to throttling. The current cumulative counter can include time spent in the background.
+The 384 sample is preliminary. Investigate the low-FPS 320 run with rolling measurements and foreground-only timing before attributing it to throttling. The 1.1 cumulative counter can include time spent in the background.
+
+### Rustrak baseline and lab 1.2 validation
+
+Project 11 returned two Pixel 10 `detector.detect` transactions for 1.1+2 in `detector-lab`. Both reached frame 30 on G5 without fallback. The only open issue was the informational connection test (ADAS-2).
+
+| Model | Sampled call | Mean call | Completed FPS | Mean interval less mean call |
+| --- | ---: | ---: | ---: | ---: |
+| G5_320 | 26.01 ms | 25.50 ms | 14.29 | 44.48 ms |
+| G5_384 | 53.99 ms | 64.69 ms | 12.19 | 17.32 ms |
+
+The last column uses unrounded measurements (1000 / FPS minus mean call). It includes camera pacing, scheduling and other work. Two short runs cannot isolate a bottleneck.
+
+Lab 1.2 restarts warm-up and timing after activity stop, model change or fallback. Every 30 measured frames the display refreshes the latest window. Each sampled transaction reports the most recent 30 frames as `rolling_fps`, `median_detect_ms`, `p95_detect_ms` (nearest rank) and `mean_conversion_ms` (CameraX bitmap conversion and rotation). Detector time includes model preprocessing and postprocessing. Overlay and display time remain uninstrumented.
+
+Verify 1.2+3 receipt separately. Check box alignment at all four rotations, background the app for 60 seconds and confirm three new warm-ups followed by a fresh frame-30 sample. Compare conversion times and rolling FPS across repeated fixed-scene runs before claiming a speedup.
 
 ## Next engineering work
 
