@@ -1,5 +1,7 @@
 # Lyne Detector Lab
 
+[Product requirements and validation goals](PRD.md)
+
 This arm64 camera experiment runs alongside Lyne as `com.lyne.adas.lab`.
 It shares Detector, CameraFrame and DetectionResult source with the app.
 It has no warning engine. Test stationary on Pixel 10 running Android 17.
