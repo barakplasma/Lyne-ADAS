@@ -1,21 +1,46 @@
-# Product requirements for Lyne Detector Lab
+# Product requirements for RF-DETR safety warnings in Lyne ADAS
 
-**Status** Experimental prerelease · [1.1.0](https://github.com/barakplasma/Lyne-ADAS/releases/tag/detector-lab-v1.1.0) · [Build and verification guide](README.md)
+**Product goal** Give drivers timely, reliable warnings about hazards ahead using validated RF-DETR models on Pixel 10. Success means fewer missed or late warnings without an unacceptable increase in false alarms. Lyne remains advisory and never controls steering or braking.
 
-## Goal and decision
+**Current milestone** Detector Lab [1.1.0](https://github.com/barakplasma/Lyne-ADAS/releases/tag/detector-lab-v1.1.0) demonstrates live inference. [Build and verification guide](README.md). RF-DETR has not yet been validated for driver-facing warnings.
 
-Determine whether RF-DETR Nano on the Pixel 10's Tensor G5 TPU can improve road-object detection over Lyne's YOLOv8n baseline while keeping the camera feed responsive during sustained use. Give a tester enough evidence to identify the active accelerator, reproduce failures and compare speed against detection quality.
+## Safety outcomes
 
-Keep 320 as the initial choice. Recommend 384 only if it improves detection of relevant road users enough to justify the measured latency and thermal cost. If neither meets the agreed criteria, retain YOLOv8n. A successful lab run does not authorize a change to safety warnings.
+Start with forward collision warnings for a closing lead vehicle. Evaluate unsafe following distance and conflicts with pedestrians and cyclists as separate warning types. This is a proposed order of delivery. Passing one warning type does not qualify the others.
+
+Choose between RF-DETR Nano 320 and 384 by comparing warning outcomes against the unchanged YOLOv8n baseline on the same scenarios. Use 320 as the initial candidate. A slower model may be preferable if it reliably identifies hazards earlier. Faster inference alone cannot qualify a model for alerts.
 
 ## Scope and safety
 
 - Support Pixel 10 running Android 17. Pixel 7a is a backup for portable CPU smoke tests only.
-- Ship a standalone arm64 APK with package ID `com.lyne.adas.lab`. Install alongside Lyne and preserve the production YOLOv8n model, settings and warning behavior.
-- Keep experimental detections inside the lab preview. Never forward them to collision, pedestrian or other warning logic. Always display “No safety warnings”.
-- Exclude fine-tuning, training datasets, unrelated refactoring and production rollout. Use stationary tests or controlled replay. No interaction by a driver in motion.
+- Keep the standalone arm64 lab APK (`com.lyne.adas.lab`) installable alongside Lyne. Show “No safety warnings” in the lab and isolate its outputs from the production alert system.
+- Deliver validated warnings in Lyne through staged integration. Preserve YOLOv8n as the comparison and rollback path. Keep existing warnings unchanged during evaluation.
+- Exclude fine-tuning, training datasets and unrelated refactoring. Use controlled replay and stationary tests first. Never stage dangerous situations on public roads or require driver interaction in motion.
 
-## Tester experience and requirements
+## From detections to driver warnings
+
+| Stage | Deliverable | Evidence required to advance |
+| --- | --- | --- |
+| 1. Detector Lab | Verify hardware and model behavior. | Confirm dispatch, timestamp accuracy, box alignment and sustained performance for each candidate. |
+| 2. Replay in Lyne | Feed each detector's timestamped observations through separate instances of Lyne's tracking, range estimation, risk assessment and alert gating logic. Record proposed warnings without driver output. | Compare each pipeline with the same independent reference. Investigate missed hazards, late warnings, false alarms and unstable tracks. |
+| 3. Silent road evaluation | Calculate candidate warnings in isolation. Only the existing baseline can trigger visual, audio or haptic warnings. | Verify that evaluation cannot delay or change baseline alerts. If running both pipelines causes contention, use paired replay instead. Complete the warning audit below. |
+| 4. Controlled pilot | After validation and review, enable one approved model and warning type for opt-in testers. Route it through Lyne's normal alert controls. | Verify timely alerts, suppression, recovery and rollback on the target device. Stop the pilot for unexplained critical misses or degraded baseline behavior. |
+| 5. Release | Promote only the validated combinations of model, runtime, backend and warning type. | Document supported conditions, known limitations, signed-off results and a tested switch back to YOLOv8n. Revalidate affected combinations after changes. |
+
+A single box must never trigger an alert. Preserve track maturity, in-path checks, calibration, speed plausibility, confidence, alert persistence and cooldowns. Test that the system distinguishes a braking lead vehicle from an adjacent vehicle and a crossing pedestrian from someone standing off the road.
+
+Discard stale observations and clear candidate tracks and alert state after camera interruptions, model switches or backend failures. Never silently substitute an unvalidated CPU path for a validated TPU path. Resume baseline warnings only when fresh inputs and normal readiness checks pass. Show when a warning function is unavailable. Prevent duplicate alerts during transitions.
+
+## Warning audit and release decision
+
+Before evaluating a candidate, agree on minimum warning lead time, acceptable miss and false-alarm rates, evaluation exposure and maximum regressions by scenario. These limits remain open. Record the model version, backend and operating conditions with the results.
+
+- Compare matched hazard episodes and uneventful driving time. Report missed and late hazards, false alerts per driving hour, repeated alerts per incident and time from scene capture to driver notification. Include counts and uncertainty, especially for rare hazards.
+- Follow [Lyne's reference warning audit](../VALIDATION.md#3-warning-audit-false-alarms-and-misses) for forward collisions. Check range and time-to-collision error against synchronized reference data. The audit's labeling thresholds are separate from release criteria.
+- Cover braking, cut-ins, stop-and-go traffic, curves, adjacent lanes, occlusions, glare and low light. Define independent reference criteria for following distance and vulnerable road users before enabling those warnings.
+- Require a demonstrated warning benefit over the baseline, compliance with the agreed limits and no unresolved safety-critical regressions. If evidence is insufficient, keep the candidate silent and identify the next validation work.
+
+## Detector Lab requirements
 
 | Area | Required behavior | Verification |
 | --- | --- | --- |
@@ -46,9 +71,9 @@ User-provided screenshots show successful G5 invocations at both sizes. These ar
 
 The 384 sample is preliminary. Investigate the low-FPS 320 run with rolling measurements and foreground-only timing before attributing it to throttling. The current cumulative counter can include time spent in the background.
 
-## Remaining validation and release gates
+## Next engineering work
 
 1. **Confirm hardware.** Run `bash lab/verify.sh` on Pixel 10 and retain per-process dispatch and fallback logs for each model. Require at least 30 measured frames per selected mode. Repeat after changes to models, dispatch or runtime versions.
 2. **Measure sustained performance.** For the proposed protocol, repeat a ten-minute fixed-scene run per model under comparable lighting, orientation, camera settings and starting temperature. Record rolling FPS, median and p95 latency, dropped frames, thermal state and any fallback. Separate conversion, inference and rendering costs. Treat 25–30 FPS as a proposed optimization target pending agreement.
 3. **Compare road quality.** Use the same controlled road scenes for 320, 384 and the unchanged YOLOv8n baseline. Review missed and false detections by class, distance and lighting, especially pedestrians, bicycles and vehicles. Verify that irrelevant classes and crowded labels do not obscure relevant boxes.
-4. **Make the decision.** Document results, limitations and a recommended model. Agree on minimum recall, acceptable false alarms, latency and thermal limits before any production proposal. Require separate review and [Lyne validation](../VALIDATION.md) before connecting any new detector to warnings.
+4. **Build the first safety milestone.** Add a deterministic replay test that compares RF-DETR and YOLOv8n forward collision warning times for a braking lead vehicle and a safe adjacent-lane pass. Assert that candidate warnings are recorded only and cannot reach driver output. Expand this suite before silent road evaluation.

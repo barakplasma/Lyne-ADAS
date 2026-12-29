@@ -1,6 +1,6 @@
 # Lyne Detector Lab
 
-[Product requirements and validation goals](PRD.md)
+[Roadmap from detection to validated safety warnings](PRD.md)
 
 This arm64 camera experiment runs alongside Lyne as `com.lyne.adas.lab`.
 It shares Detector, CameraFrame and DetectionResult source with the app.
