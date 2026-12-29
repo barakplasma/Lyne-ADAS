@@ -1,0 +1,38 @@
+name: Publish verified Detector Lab 1.1
+on:
+  push:
+    branches: [codex/publish-lab-1.1]
+    paths: [.github/workflows/publish-lab.yml]
+permissions: {}
+jobs:
+  release:
+    if: github.repository == 'barakplasma/Lyne-ADAS' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_REPO: barakplasma/Lyne-ADAS
+    steps:
+      - name: Retrieve original build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api repos/barakplasma/Lyne-ADAS/actions/artifacts/18184794108/zip > lab.zip
+      - name: Verify digest and APK signature
+        run: |
+          echo '4a554af5f9fec2ee5f0ab4b615124c936e8fb82e91984356d9ba107a4735837c  lab.zip' | sha256sum -c -
+          unzip -p lab.zip lab-debug.apk > Lyne-Detector-Lab-1.1-arm64.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs Lyne-Detector-Lab-1.1-arm64.apk
+          sha256sum Lyne-Detector-Lab-1.1-arm64.apk
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat >notes.md <<'NOTES'
+          Experimental Pixel 10 arm64 debug build, com.lyne.adas.lab. No safety warnings. RF-DETR Nano 320 and 384 with Tensor G5 dispatch and portable fallback.
+
+          Identical to Actions artifact 18184794108. In ObtainX use https://github.com/barakplasma/Lyne-ADAS with prereleases enabled and release title filter ^Lyne Detector Lab.
+
+          Sentry diagnostics to Rustrak project 11 are enabled by default. Tap Rustrak on to disable. No camera images or session replay.
+          NOTES
+          gh release create detector-lab-v1.1.0 Lyne-Detector-Lab-1.1-arm64.apk --target 3661d7af780f35c6f5f56444a65b72c02752d443 --title 'Lyne Detector Lab 1.1.0' --notes-file notes.md --prerelease --latest=false
