@@ -1,0 +1,45 @@
+name: Publish Detector Lab 1.2
+on:
+  push:
+    branches: [codex/publish-detector-lab-1.2]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: lyne-detector-lab
+          run-id: 52631841628
+          github-token: ${{ github.token }}
+          path: apk
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/52631841628" > run.json
+          target=a39a8e257a0de769d1f13497b7ace16d55480cd6
+          jq -e --arg target "$target" '.head_sha == $target and .conclusion == "success"' run.json
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          apk=apk/Lyne-Detector-Lab-1.2-arm64.apk
+          mv apk/lab-debug.apk "$apk"
+          "$tools/apksigner" verify --print-certs "$apk"
+          "$tools/aapt" dump badging "$apk" > badging.txt
+          grep -F "package: name='com.lyne.adas.lab' versionCode='3' versionName='1.2'" badging.txt
+          grep -Fx "native-code: 'arm64-v8a'" badging.txt
+          mkdir previous
+          gh release download detector-lab-v1.1.0 -p '*.apk' -D previous
+          "$tools/apksigner" verify --print-certs previous/*.apk > previous-cert.txt
+          "$tools/apksigner" verify --print-certs "$apk" > new-cert.txt
+          cat > notes.md <<'NOTES'
+          Experimental Pixel 10 arm64 build. Adds rolling FPS, latency and conversion measurements to Rustrak and resets measurements after backgrounding. Detector Lab does not emit driver warnings.
+
+          In Obtainium, add https://github.com/barakplasma/Lyne-ADAS, include prereleases, and use the release title filter `^Lyne Detector Lab`.
+          NOTES
+          if ! diff -q <(grep 'certificate SHA-256 digest:' previous-cert.txt) <(grep 'certificate SHA-256 digest:' new-cert.txt); then
+            printf '\nAndroid requires uninstalling the previous lab build before installing this APK because the CI signing certificates differ. Uninstalling clears lab settings.\n' >> notes.md
+          fi
+          gh release create detector-lab-v1.2.0 "$apk" --target "$target" --prerelease --title "Lyne Detector Lab 1.2.0" --notes-file notes.md
